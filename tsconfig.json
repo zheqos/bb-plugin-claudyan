@@ -19,6 +19,8 @@
   "include": [
     "server.ts",
     "app.tsx",
+    "*.test.ts",
+    "*.test.tsx",
     "shared.ts"
   ]
 }

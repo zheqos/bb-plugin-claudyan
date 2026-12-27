@@ -3,7 +3,9 @@
   "version": "0.4.10",
   "type": "module",
   "scripts": {
-    "build:css": "node scripts/build-theme.mjs"
+    "build:css": "node scripts/build-theme.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "description": "Calm light & dark UI redesign for BB with custom accent colors, unified controls, full-bleed diffs, and matching code themes.",
   "keywords": [
@@ -70,12 +72,19 @@
   },
   "devDependencies": {
     "@get-bb/plugin-sdk": "0.6.255",
+    "@testing-library/react": "16.3.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
+    "@types/react-dom": "19.3.0",
     "better-sqlite3": "^13.0.3",
+    "cron-parser": "5.11.0",
     "hono": "^4.11.9",
+    "jsdom": "26.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "^5.7.0",
+    "vitest": "3.2.7",
     "zod": "^4.6.5"
   }
 }
