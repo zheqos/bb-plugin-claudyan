@@ -27,6 +27,7 @@
     "server.ts",
     "app.tsx",
     "shared.ts",
+    "useClaudyanSettings.ts",
     "PLUGIN_OVERVIEW.md",
     "README.md",
     "package.json"

@@ -1,27 +1,14 @@
-import {
-  definePluginApp,
-  useBbNavigate,
-  useRealtime,
-  useRpc,
-} from "@get-bb/plugin-sdk/app";
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
-import type { ClaudyanRpcContract } from "./server";
+import { definePluginApp, useBbNavigate } from "@get-bb/plugin-sdk/app";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useClaudyanSettings } from "./useClaudyanSettings";
 import {
   ACCENT_PRESETS,
   CHAT_FONT_SIZE_OPTIONS,
-  DEFAULT_SETTINGS,
   HEX_COLOR_RE,
   isDefaultSettings,
   isLightHex,
   mixHex,
   normalizeHex,
-  normalizeSettings,
   relativeLuminance,
   resolveAccentColors,
   type AccentPresetId,
@@ -32,78 +19,6 @@ import {
 } from "./shared";
 
 const STYLE_ELEMENT_ID = "claudyan-settings-overrides";
-const REALTIME_CHANNEL = "settings";
-
-// Shared client store so the overlay applier and settings card stay in instant sync
-let cachedSettings: ClaudyanSettings = DEFAULT_SETTINGS;
-let hasLoadedOnce = false;
-const storeListeners = new Set<(next: ClaudyanSettings) => void>();
-
-function setSharedSettings(next: ClaudyanSettings) {
-  cachedSettings = next;
-  hasLoadedOnce = true;
-  for (const listener of storeListeners) {
-    listener(next);
-  }
-}
-
-function useClaudyanSettings() {
-  const rpc = useRpc<ClaudyanRpcContract>();
-  const [settings, setSettings] = useState<ClaudyanSettings>(cachedSettings);
-  const [isLoading, setIsLoading] = useState(!hasLoadedOnce);
-
-  useEffect(() => {
-    const listener = (next: ClaudyanSettings) => setSettings(next);
-    storeListeners.add(listener);
-    if (hasLoadedOnce) {
-      setSettings(cachedSettings);
-      setIsLoading(false);
-    }
-
-    let cancelled = false;
-    rpc
-      .call("getSettings", null)
-      .then((res) => {
-        if (cancelled) return;
-        setSharedSettings(normalizeSettings(res));
-        setIsLoading(false);
-      })
-      .catch(() => {
-        if (!cancelled) setIsLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-      storeListeners.delete(listener);
-    };
-  }, [rpc]);
-
-  useRealtime(REALTIME_CHANNEL, (payload) => {
-    if (payload && typeof payload === "object") {
-      setSharedSettings(
-        normalizeSettings(payload as Record<string, string | number | boolean>),
-      );
-    }
-  });
-
-  const update = useCallback(
-    async (patch: Partial<ClaudyanSettings>) => {
-      const optimistic = normalizeSettings({ ...cachedSettings, ...patch });
-      setSharedSettings(optimistic);
-      const saved = await rpc.call("updateSettings", patch);
-      setSharedSettings(normalizeSettings(saved));
-    },
-    [rpc],
-  );
-
-  const reset = useCallback(async () => {
-    setSharedSettings(DEFAULT_SETTINGS);
-    const saved = await rpc.call("resetSettings", null);
-    setSharedSettings(normalizeSettings(saved));
-  }, [rpc]);
-
-  return { settings, isLoading, update, reset };
-}
 
 function detectClaudyanThemeActive(): boolean {
   if (typeof document === "undefined") return false;
@@ -144,23 +59,24 @@ function useThemeEnvironment(): { isClaudyan: boolean; isDark: boolean } {
       rafId = requestAnimationFrame(sync);
     };
 
+    // bb switches themes by replacing the text of an existing <style>.
+    // Ignore title changes and our own style so applying CSS cannot feed back.
     const headObserver = new MutationObserver((mutations) => {
-      const onlyOwnStyle = mutations.every((mutation) => {
-        const nodes = [...mutation.addedNodes, ...mutation.removedNodes];
-        return (
-          nodes.length > 0 &&
-          nodes.every(
-            (node) =>
-              node instanceof HTMLElement && node.id === STYLE_ELEMENT_ID,
-          )
+      const changed = mutations.some(({ target, addedNodes, removedNodes }) => {
+        if (target instanceof HTMLStyleElement) return target.id !== STYLE_ELEMENT_ID;
+        if (target !== document.head) return false;
+        return [...addedNodes, ...removedNodes].some(
+          (node) =>
+            (node instanceof HTMLStyleElement && node.id !== STYLE_ELEMENT_ID) ||
+            (node instanceof HTMLLinkElement && node.rel === "stylesheet"),
         );
       });
-      if (!onlyOwnStyle) scheduleSync();
+      if (changed) scheduleSync();
     });
 
     const htmlObserver = new MutationObserver(scheduleSync);
 
-    headObserver.observe(document.head, { childList: true });
+    headObserver.observe(document.head, { childList: true, subtree: true });
     htmlObserver.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["class", "style", "data-theme"],
@@ -620,7 +536,7 @@ function SelectDropdown<T extends string>({
 }
 
 function ClaudyanSettingsSection() {
-  const { settings, isLoading, update, reset } = useClaudyanSettings();
+  const { settings, isLoading, error, update, reset } = useClaudyanSettings();
   const navigate = useBbNavigate();
   const { isClaudyan, isDark } = useThemeEnvironment();
 
@@ -638,13 +554,13 @@ function ClaudyanSettingsSection() {
     }
   }, [settings.customAccent]);
 
-  useEffect(() => {
-    return () => {
-      if (customCommitTimer.current !== null) {
-        window.clearTimeout(customCommitTimer.current);
-      }
-    };
-  }, []);
+  function cancelCustomCommit() {
+    if (customCommitTimer.current === null) return;
+    window.clearTimeout(customCommitTimer.current);
+    customCommitTimer.current = null;
+  }
+
+  useEffect(() => cancelCustomCommit, []);
 
   const activeColors = resolveAccentColors(settings);
   const activeHex = isDark ? activeColors.dark : activeColors.light;
@@ -675,6 +591,7 @@ function ClaudyanSettingsSection() {
   const isDefault = isDefaultSettings(settings);
 
   function selectPreset(presetId: AccentPresetId) {
+    cancelCustomCommit();
     void update({ accentPreset: presetId });
   }
 
@@ -682,9 +599,7 @@ function ClaudyanSettingsSection() {
     const normalized = normalizeHex(hex);
     if (!normalized) return;
     setHexInput(normalized);
-    if (customCommitTimer.current !== null) {
-      window.clearTimeout(customCommitTimer.current);
-    }
+    cancelCustomCommit();
     customCommitTimer.current = window.setTimeout(() => {
       customCommitTimer.current = null;
       void update({
@@ -695,6 +610,7 @@ function ClaudyanSettingsSection() {
   }
 
   function handleHexTextChange(raw: string) {
+    cancelCustomCommit();
     const cleaned = raw.startsWith("#") ? raw : raw ? `#${raw}` : "";
     setHexInput(cleaned);
     if (HEX_COLOR_RE.test(cleaned)) {
@@ -755,10 +671,18 @@ function ClaudyanSettingsSection() {
         opacity: isLoading ? 0.65 : 1,
       }}
     >
+      {error && (
+        <div role="alert" style={descStyle}>
+          {error}
+        </div>
+      )}
       {!isDefault && (
         <button
           type="button"
-          onClick={() => void reset()}
+          onClick={() => {
+            cancelCustomCommit();
+            void reset();
+          }}
           onMouseEnter={() => setResetHovered(true)}
           onMouseLeave={() => setResetHovered(false)}
           style={{

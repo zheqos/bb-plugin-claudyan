@@ -68,21 +68,36 @@ export default async function plugin(bb: BbPluginApi) {
     return normalizeSettings(stored);
   }
 
+  // Serialise read-modify-write and reset across all open windows. A failed
+  // write rejects only its caller, so the next patch can still run.
+  let writes = Promise.resolve();
+  function enqueue(write: () => Promise<ClaudyanSettings>) {
+    const result = writes.then(write);
+    writes = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
   bb.rpc.register(claudyanRpcContract, {
     getSettings: async () => {
-      return await readSettings();
+      await writes;
+      return readSettings();
     },
-    updateSettings: async (patch) => {
-      const prev = await readSettings();
-      const next = normalizeSettings({ ...prev, ...patch });
-      await bb.storage.kv.set(KV_SETTINGS_KEY, next);
-      bb.realtime.publish(REALTIME_CHANNEL, next);
-      return next;
-    },
-    resetSettings: async () => {
-      await bb.storage.kv.delete(KV_SETTINGS_KEY);
-      bb.realtime.publish(REALTIME_CHANNEL, DEFAULT_SETTINGS);
-      return DEFAULT_SETTINGS;
-    },
+    updateSettings: (patch) =>
+      enqueue(async () => {
+        const prev = await readSettings();
+        const next = normalizeSettings({ ...prev, ...patch });
+        await bb.storage.kv.set(KV_SETTINGS_KEY, next);
+        bb.realtime.publish(REALTIME_CHANNEL, next);
+        return next;
+      }),
+    resetSettings: () =>
+      enqueue(async () => {
+        await bb.storage.kv.delete(KV_SETTINGS_KEY);
+        bb.realtime.publish(REALTIME_CHANNEL, DEFAULT_SETTINGS);
+        return DEFAULT_SETTINGS;
+      }),
   });
 }
