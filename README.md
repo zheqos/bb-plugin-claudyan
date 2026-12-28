@@ -53,6 +53,12 @@ bb theme set plugin:claudyan:claudyan
 bb plugin update claudyan
 ```
 
+## Development
+
+Run `bash scripts/check-plugin.sh` to check the latest commit, or pass a trusted tag or commit as the first argument. The script uses two temporary copies, so uncommitted edits are excluded. It requires Git, Bash, Node.js, npm and the BB CLI.
+
+GitHub Actions runs the same checks on pull requests and pushes to `main` using Node.js 22 and BB 0.52.0. It builds with only the dependencies available during a Git install, runs the SDK and TypeScript checks and tests, and compares the two builds. It also regenerates the theme and verifies that the committed CSS is current.
+
 ## Feedback
 
 Spotted an unstyled screen, edge case, or third-party plugin widget that looks out of place? [Open an issue](https://github.com/zheqos/bb-plugin-claudyan/issues) with a screenshot — visual fixes usually land the same day.
